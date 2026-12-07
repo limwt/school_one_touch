@@ -19,46 +19,74 @@ const GRAVITY = 2600;
 const JUMP_V = 960;
 const DOUBLE_JUMP_V = 820;
 
-/** 1점 = 20px. 시작 속도로 초당 약 17점 */
+/** 1점 = 20px */
 const PX_PER_POINT = 20;
+
+// ---- 속도: 시간이 지날수록 빨라지다가 MAX 근처에서 멈춘다 (30초 ≈ 570, 1분 ≈ 660, 2분 ≈ 740) ----
+const SPEED_START = 390;
+const SPEED_GAIN = 370;
+const SPEED_TAU_SEC = 45;
+
+// ---- 피버: 간식으로 게이지를 채우면 5초간 무적 + 1.5배속 + 점수 2배 ----
+const FEVER_MAX = 100;
+const FEVER_SEC = 5;
+const FEVER_SPEED = 1.5;
+const FEVER_SCORE = 2;
+/** 피버/이어달리기 직후 무적 시간 (바로 부딪혀 죽는 억울함 방지) */
+const GRACE_SEC = 1.2;
+const REVIVE_GRACE_SEC = 2;
+const SMASH_POINTS = 30;
 
 type Mode = 'idle' | 'play';
 
 export interface GameOverEvent {
   score: number;
   reason: string;
+  /** 광고 보고 이어달리기가 가능한지 (한 판에 1번) */
+  canRevive: boolean;
 }
 
 interface ObstacleType {
   emoji: string;
   size: number;
   reason: string;
-  /** 이 점수부터 등장 */
-  from: number;
+  /** 시작 후 이 초부터 등장 */
+  fromSec: number;
 }
 
 const OBSTACLES: ObstacleType[] = [
-  { emoji: '📚', size: 46, reason: '쌓아둔 문제집에 걸려 넘어졌다', from: 0 },
-  { emoji: '🗑️', size: 54, reason: '복도 쓰레기통과 정면충돌', from: 0 },
-  { emoji: '🚧', size: 58, reason: '공사 중인 복도로 돌진했다', from: 80 },
-  { emoji: '👨‍🏫', size: 74, reason: '복도에서 뛰다 선생님께 딱 걸렸다', from: 150 },
+  { emoji: '📚', size: 46, reason: '쌓아둔 문제집에 걸려 넘어졌다', fromSec: 0 },
+  { emoji: '🗑️', size: 54, reason: '복도 쓰레기통과 정면충돌', fromSec: 0 },
+  { emoji: '🚧', size: 58, reason: '공사 중인 복도로 돌진했다', fromSec: 4 },
+  { emoji: '👨‍🏫', size: 74, reason: '복도에서 뛰다 선생님께 딱 걸렸다', fromSec: 8 },
 ];
+const DOUBLE_FROM_SEC = 14;
 
-const ITEMS = [
-  { emoji: '🍞', value: 10 },
-  { emoji: '🥛', value: 10 },
-  { emoji: '🍙', value: 15 },
+interface ItemType {
+  emoji: string;
+  value: number;
+  /** 피버 게이지 충전량 */
+  fever: number;
+}
+const ITEMS: ItemType[] = [
+  { emoji: '🍞', value: 10, fever: 3 },
+  { emoji: '🥛', value: 10, fever: 3 },
+  { emoji: '🍙', value: 15, fever: 4 },
 ];
-const STAR = { emoji: '⭐', value: 50 };
+const STAR: ItemType = { emoji: '⭐', value: 50, fever: 12 };
 
 interface Entity {
   obj: Phaser.GameObjects.Text;
   kind: 'obstacle' | 'item';
-  /** 판정 박스 (보이는 크기보다 작게 해서 억울한 충돌을 줄인다) */
+  /** 판정 박스 반폭/반높이 (보이는 크기보다 작게 해서 억울한 충돌을 줄인다) */
   hw: number;
   hh: number;
-  value: number;
+  item?: ItemType;
   reason: string;
+  /** 피버 중 쏟아지는 간식: 놓쳐도 콤보가 안 끊긴다 */
+  rain?: boolean;
+  /** 이미 플레이어를 지나쳤는지 (콤보 끊김 판정은 한 번만) */
+  passed?: boolean;
 }
 
 export class RunnerScene extends Phaser.Scene {
@@ -72,16 +100,30 @@ export class RunnerScene extends Phaser.Scene {
   private floor!: Phaser.GameObjects.TileSprite;
   private scoreText!: Phaser.GameObjects.Text;
   private hintText?: Phaser.GameObjects.Text;
+  private comboText!: Phaser.GameObjects.Text;
+  private gaugeFill!: Phaser.GameObjects.Rectangle;
+  private gaugeLabel!: Phaser.GameObjects.Text;
+  private feverTint!: Phaser.GameObjects.Rectangle;
 
   private entities: Entity[] = [];
   private speed = 0;
+  private speedMul = 1;
+  private elapsed = 0;
   private distance = 0;
-  private bonus = 0;
+  private points = 0;
   private nextSpawnAt = 0;
   private y = GROUND_Y;
   private vy = 0;
   private jumps = 0;
   private dead = false;
+  private revived = false;
+
+  private combo = 0;
+  private gauge = 0;
+  private feverLeft = 0;
+  private graceLeft = 0;
+  private fxTimer = 0;
+  private rainTimer = 0;
 
   constructor() {
     super('run');
@@ -91,15 +133,24 @@ export class RunnerScene extends Phaser.Scene {
     this.mode = data.mode ?? 'idle';
     this.schoolLabel = data.school ?? '';
     this.entities = [];
-    this.speed = this.mode === 'play' ? 340 : 160;
+    this.speed = this.mode === 'play' ? SPEED_START : 160;
+    this.speedMul = 1;
+    this.elapsed = 0;
     this.distance = 0;
-    this.bonus = 0;
+    this.points = 0;
     this.nextSpawnAt = 700;
     this.y = GROUND_Y;
     this.vy = 0;
     this.jumps = 0;
     this.dead = false;
+    this.revived = false;
     this.airborne = false;
+    this.combo = 0;
+    this.gauge = 0;
+    this.feverLeft = 0;
+    this.graceLeft = 0;
+    this.fxTimer = 0;
+    this.rainTimer = 0;
   }
 
   create() {
@@ -119,6 +170,7 @@ export class RunnerScene extends Phaser.Scene {
 
     this.wall = this.add.tileSprite(0, 0, GAME_W, GROUND_Y, 'wall').setOrigin(0, 0);
     this.floor = this.add.tileSprite(0, GROUND_Y, GAME_W, GAME_H - GROUND_Y, 'floor').setOrigin(0, 0);
+    this.feverTint = this.add.rectangle(0, 0, GAME_W, GAME_H, 0xff7a1a, 0).setOrigin(0, 0).setDepth(3);
 
     this.shadow = this.add.ellipse(PLAYER_X + 2, GROUND_Y + 3, 46, 10, 0x000000, 0.18).setDepth(9);
     this.player = this.add
@@ -129,19 +181,33 @@ export class RunnerScene extends Phaser.Scene {
     this.player.play('kid-run');
     this.player.anims.timeScale = this.mode === 'play' ? 1 : 0.7;
 
+    const play = this.mode === 'play';
     this.scoreText = this.add
-      .text(GAME_W - 20, 24, '', txt({ fontFamily: UI_FONT, fontSize: '40px', fontStyle: '900', color: '#1e2a4a' }))
+      .text(GAME_W - 20, 22, '', txt({ fontFamily: UI_FONT, fontSize: '40px', fontStyle: '900', color: '#1e2a4a' }))
       .setOrigin(1, 0)
       .setDepth(20)
-      .setVisible(this.mode === 'play');
+      .setVisible(play);
+    this.comboText = this.add
+      .text(GAME_W - 20, 70, '', txt({ fontFamily: UI_FONT, fontSize: '20px', fontStyle: '900', color: '#e8590c', stroke: '#ffffff', strokeThickness: 4 }))
+      .setOrigin(1, 0)
+      .setDepth(20);
 
-    if (this.mode === 'play') {
+    // 피버 게이지 (왼쪽 위)
+    this.add.rectangle(20, 74, 170, 16, 0x1e2a4a, 0.25).setOrigin(0, 0.5).setDepth(20).setVisible(play);
+    this.gaugeFill = this.add.rectangle(20, 74, 170, 16, 0xff7a1a).setOrigin(0, 0.5).setDepth(21).setScale(0, 1).setVisible(play);
+    this.gaugeLabel = this.add
+      .text(198, 74, '피버', txt({ fontFamily: UI_FONT, fontSize: '15px', fontStyle: '900', color: '#1e2a4a' }))
+      .setOrigin(0, 0.5)
+      .setDepth(21)
+      .setVisible(play);
+
+    if (play) {
       this.add
-        .text(20, 34, this.schoolLabel, txt({ fontFamily: UI_FONT, fontSize: '20px', fontStyle: '700', color: '#1e2a4a' }))
+        .text(20, 30, this.schoolLabel, txt({ fontFamily: UI_FONT, fontSize: '20px', fontStyle: '700', color: '#1e2a4a' }))
         .setDepth(20);
       this.hintText = this.add
-        .text(GAME_W / 2, 300, '탭 = 점프\n공중에서 한 번 더 탭 = 2단 점프', txt({
-          fontFamily: UI_FONT, fontSize: '24px', fontStyle: '700', color: '#1e2a4a', align: 'center',
+        .text(GAME_W / 2, 300, '탭 = 점프\n공중에서 한 번 더 탭 = 2단 점프\n\n간식을 모으면 🔥매점 피버!', txt({
+          fontFamily: UI_FONT, fontSize: '22px', fontStyle: '700', color: '#1e2a4a', align: 'center',
           backgroundColor: '#ffffffcc', padding: { x: 16, y: 12 },
         }))
         .setOrigin(0.5)
@@ -204,8 +270,16 @@ export class RunnerScene extends Phaser.Scene {
     }
   }
 
-  private get score(): number {
-    return Math.floor(this.distance / PX_PER_POINT) + this.bonus;
+  get score(): number {
+    return Math.floor(this.points);
+  }
+
+  get fever(): boolean {
+    return this.feverLeft > 0;
+  }
+
+  private get comboMul(): number {
+    return this.combo >= 30 ? 3 : this.combo >= 10 ? 2 : 1;
   }
 
   update(_time: number, deltaMs: number) {
@@ -218,9 +292,17 @@ export class RunnerScene extends Phaser.Scene {
 
     if (this.mode !== 'play') return;
 
-    // 처음엔 느리게, 점점 빨라지되 끝없이 빨라지진 않게
+    // 속도: 시간 기준으로 올라간다 (피버로 멀리 가도 기본 난이도는 그대로)
+    this.elapsed += dt;
+    const base = SPEED_START + SPEED_GAIN * (1 - Math.exp(-this.elapsed / SPEED_TAU_SEC));
+    const target = this.fever ? FEVER_SPEED : 1;
+    this.speedMul += (target - this.speedMul) * Math.min(1, dt * 5);
+    this.speed = base * this.speedMul;
+
     this.distance += dx;
-    this.speed = 340 + 360 * (1 - Math.exp(-this.distance / 30000));
+    this.points += (dx / PX_PER_POINT) * (this.fever ? FEVER_SCORE : 1);
+
+    this.updateFever(dt);
 
     // 점프 물리 (직접 계산: 원버튼 게임이라 이게 제일 예측 가능하다)
     this.vy += GRAVITY * dt;
@@ -239,15 +321,34 @@ export class RunnerScene extends Phaser.Scene {
     const pRight = PLAYER_X + 16;
     const pTop = this.y - 56;
     const pBottom = this.y - 2;
+    const pcx = PLAYER_X;
+    const pcy = this.y - 30;
 
     for (let i = this.entities.length - 1; i >= 0; i--) {
       const e = this.entities[i];
       e.obj.x -= dx;
+
+      // 피버 중엔 가까운 간식이 빨려 들어온다
+      if (this.fever && e.kind === 'item') {
+        const ddx = pcx - e.obj.x;
+        const ddy = pcy - e.obj.y;
+        if (ddx * ddx + ddy * ddy < 230 * 230) {
+          const pull = Math.min(1, dt * 9);
+          e.obj.x += ddx * pull;
+          e.obj.y += ddy * pull;
+        }
+      }
+
       if (e.obj.x < -80) {
         e.obj.destroy();
         this.entities.splice(i, 1);
         continue;
       }
+      if (e.kind === 'item' && !e.passed && e.obj.x < PLAYER_X - 40) {
+        e.passed = true;
+        if (!e.rain && !this.fever) this.breakCombo();
+      }
+
       // 장애물은 아래 기준, 아이템은 가운데 기준으로 판정
       const cy = e.kind === 'obstacle' ? e.obj.y - e.hh : e.obj.y;
       const hit =
@@ -255,18 +356,152 @@ export class RunnerScene extends Phaser.Scene {
       if (!hit) continue;
 
       if (e.kind === 'item') {
-        this.bonus += e.value;
-        this.popText(`+${e.value}`, e.obj.x, e.obj.y);
-        e.obj.destroy();
+        this.collect(e);
         this.entities.splice(i, 1);
-      } else {
+      } else if (this.fever) {
+        this.smash(e);
+        this.entities.splice(i, 1);
+      } else if (this.graceLeft <= 0) {
         this.die(e.reason);
         return;
       }
     }
 
-    this.scoreText.setText(String(this.score));
+    this.scoreText.setText(this.score.toLocaleString('ko-KR'));
   }
+
+  // ---------------- 피버 / 콤보 ----------------
+
+  private collect(e: Entity) {
+    const item = e.item!;
+    this.combo++;
+    const gained = item.value * this.comboMul * (this.fever ? FEVER_SCORE : 1);
+    this.points += gained;
+    this.popText(`+${gained}`, e.obj.x, e.obj.y);
+    e.obj.destroy();
+
+    // 피버 때 쏟아진 간식은 피버가 끝난 뒤에 먹어도 게이지를 채우지 않는다
+    if (!this.fever && !e.rain) {
+      this.gauge = Math.min(FEVER_MAX, this.gauge + item.fever);
+      if (this.gauge >= FEVER_MAX) this.startFever();
+    }
+    this.refreshCombo();
+  }
+
+  private breakCombo() {
+    if (this.combo >= 5) this.popText('콤보 끊김', PLAYER_X + 40, this.y - 110, '#6b6f7d');
+    this.combo = 0;
+    this.refreshCombo();
+  }
+
+  private refreshCombo() {
+    if (this.combo < 3) {
+      this.comboText.setText('');
+      return;
+    }
+    const mul = this.comboMul;
+    this.comboText.setText(`${this.combo} 콤보${mul > 1 ? ` ×${mul}` : ''}`);
+    this.tweens.killTweensOf(this.comboText);
+    this.comboText.setScale(1.25);
+    this.tweens.add({ targets: this.comboText, scale: 1, duration: 120 });
+  }
+
+  private startFever() {
+    this.feverLeft = FEVER_SEC;
+    this.gauge = FEVER_MAX;
+    this.cameras.main.flash(180, 255, 220, 120);
+    navigator.vibrate?.(40);
+
+    const banner = this.add
+      .text(GAME_W / 2, 250, '🔥 매점 피버! 🔥', txt({
+        fontFamily: UI_FONT, fontSize: '44px', fontStyle: '900', color: '#ff5a1a', stroke: '#ffffff', strokeThickness: 8,
+      }))
+      .setOrigin(0.5)
+      .setDepth(30)
+      .setScale(0.2);
+    this.tweens.add({ targets: banner, scale: 1, duration: 260, ease: 'Back.out' });
+    this.tweens.add({ targets: banner, alpha: 0, y: 220, delay: 900, duration: 300, onComplete: () => banner.destroy() });
+  }
+
+  private updateFever(dt: number) {
+    if (this.graceLeft > 0) this.graceLeft -= dt;
+
+    if (this.fever) {
+      this.feverLeft -= dt;
+      this.gauge = (Math.max(0, this.feverLeft) / FEVER_SEC) * FEVER_MAX;
+      this.feverTint.setAlpha(0.1 + 0.08 * Math.sin(this.elapsed * 18));
+      this.gaugeLabel.setText('피버!').setColor(Math.floor(this.elapsed * 8) % 2 ? '#ff5a1a' : '#1e2a4a');
+
+      // 잔상 + 속도선
+      this.fxTimer -= dt;
+      if (this.fxTimer <= 0) {
+        this.fxTimer = 0.045;
+        this.afterImage();
+        this.speedLine();
+      }
+      // 간식 비
+      this.rainTimer -= dt;
+      if (this.rainTimer <= 0) {
+        this.rainTimer = 0.11;
+        this.addItem(Phaser.Utils.Array.GetRandom(ITEMS), GAME_W + 30, Phaser.Math.Between(360, 570), true);
+      }
+
+      if (this.feverLeft <= 0) {
+        this.feverLeft = 0;
+        this.gauge = 0;
+        this.graceLeft = GRACE_SEC;
+        this.feverTint.setAlpha(0);
+        this.gaugeLabel.setText('피버').setColor('#1e2a4a');
+        this.player.setAlpha(1);
+      }
+    }
+
+    // 무적 시간 동안 깜빡깜빡
+    if (!this.fever) this.player.setAlpha(this.graceLeft > 0 ? (Math.floor(this.elapsed * 14) % 2 ? 0.35 : 1) : 1);
+
+    this.gaugeFill.setScale(this.gauge / FEVER_MAX, 1);
+    this.gaugeFill.setFillStyle(this.fever ? 0xff3d1a : this.gauge >= 80 ? 0xffa21a : 0xff7a1a);
+  }
+
+  private afterImage() {
+    const ghost = this.add
+      .image(this.player.x, this.player.y, this.player.texture.key)
+      .setOrigin(this.player.originX, this.player.originY)
+      .setScale(this.player.scaleX, this.player.scaleY)
+      .setAngle(this.player.angle)
+      .setTint(0xffb347)
+      .setAlpha(0.45)
+      .setDepth(8);
+    this.tweens.add({ targets: ghost, alpha: 0, x: ghost.x - 60, duration: 260, onComplete: () => ghost.destroy() });
+  }
+
+  private speedLine() {
+    const y = Phaser.Math.Between(120, GROUND_Y - 10);
+    const line = this.add.rectangle(GAME_W + 20, y, Phaser.Math.Between(40, 110), 3, 0xffffff, 0.8).setOrigin(0, 0.5).setDepth(4);
+    this.tweens.add({ targets: line, x: -120, duration: 260, onComplete: () => line.destroy() });
+  }
+
+  /** 피버 중 부딪힌 장애물은 날아간다 */
+  private smash(e: Entity) {
+    const gained = SMASH_POINTS * FEVER_SCORE;
+    this.points += gained;
+    this.popText(`쾅! +${gained}`, e.obj.x, e.obj.y - 60);
+    this.cameras.main.shake(80, 0.006);
+    const obj = e.obj;
+    obj.setOrigin(0.5, 0.5).setY(obj.y - obj.height / 2);
+    this.tweens.add({
+      targets: obj,
+      x: obj.x + 260,
+      y: obj.y - 360,
+      angle: 540,
+      alpha: 0,
+      duration: 600,
+      ease: 'Quad.out',
+      onComplete: () => obj.destroy(),
+    });
+  }
+
+  // ---------------- 캐릭터 ----------------
 
   /** 점프/착지 모습, 그림자, 달리기 속도 */
   private updatePlayerLook() {
@@ -298,29 +533,40 @@ export class RunnerScene extends Phaser.Scene {
     this.shadow.setScale(k).setAlpha(0.18 * k + 0.05);
   }
 
+  // ---------------- 장애물 / 간식 배치 ----------------
+
   private spawn() {
-    const score = this.score;
-    const pool = OBSTACLES.filter((o) => score >= o.from);
+    const pool = OBSTACLES.filter((o) => this.elapsed >= o.fromSec);
+    const pick = () => Phaser.Utils.Array.GetRandom(pool);
     const x = GAME_W + 60;
     const r = Math.random();
+    // 0 → 1 로 올라가는 난이도 (약 90초에 최대)
+    const hard = Math.min(1, Math.max(0, (this.elapsed - DOUBLE_FROM_SEC) / 75));
+    const doubleRate = this.elapsed > DOUBLE_FROM_SEC ? 0.18 + 0.17 * hard : 0;
+    const tripleRate = this.elapsed > 40 ? 0.1 * hard : 0;
 
-    if (score > 250 && r < 0.18) {
-      // 두 개 연달아: 길게 날아야 해서 2단 점프가 필요할 수 있다
-      this.addObstacle(Phaser.Utils.Array.GetRandom(pool), x);
-      this.addObstacle(Phaser.Utils.Array.GetRandom(pool), x + 62);
+    if (r < tripleRate) {
+      // 세 개 연달아: 2단 점프로 길게 넘어야 한다
+      this.addObstacle(pick(), x);
+      this.addObstacle(pick(), x + 58);
+      this.addObstacle(pick(), x + 116);
+      this.addItemArc(x + 58, 3);
+    } else if (r < tripleRate + doubleRate) {
+      this.addObstacle(pick(), x);
+      this.addObstacle(pick(), x + 62);
       this.addItemArc(x + 31, 3);
     } else {
-      this.addObstacle(Phaser.Utils.Array.GetRandom(pool), x);
-      if (r < 0.55) this.addItemArc(x, r < 0.08 ? 1 : 3, r < 0.08);
+      this.addObstacle(pick(), x);
+      if (r < 0.65) this.addItemArc(x, r > 0.6 ? 1 : 3, r > 0.6);
     }
 
-    // 착지할 시간 + 약간의 여유. 속도가 빨라질수록 간격도 넓힌다.
+    // 착지할 시간 + 여유. 시간이 갈수록 여유가 줄어서 장애물이 촘촘해진다.
     const airTime = (2 * JUMP_V) / GRAVITY;
-    const minGap = this.speed * airTime + 140;
-    this.nextSpawnAt = this.distance + Phaser.Math.Between(minGap, minGap + 380);
+    const minGap = this.speed * airTime + 140 - 60 * hard;
+    this.nextSpawnAt = this.distance + Phaser.Math.Between(minGap, minGap + 360 - 160 * hard);
 
-    // 가끔 바닥에도 간식을 깔아둔다 (안 뛰어도 먹을 수 있는 보상)
-    if (Math.random() < 0.35) {
+    // 바닥에도 간식을 깔아둔다 (안 뛰어도 먹을 수 있는 보상)
+    if (Math.random() < 0.45) {
       const mid = x + (this.nextSpawnAt - this.distance) / 2;
       this.addItem(Phaser.Utils.Array.GetRandom(ITEMS), mid, GROUND_Y - 30);
     }
@@ -328,10 +574,10 @@ export class RunnerScene extends Phaser.Scene {
 
   private addObstacle(t: ObstacleType, x: number) {
     const obj = this.add.text(x, GROUND_Y + 4, t.emoji, txt({ fontSize: `${t.size}px` })).setOrigin(0.5, 1).setDepth(5);
-    this.entities.push({ obj, kind: 'obstacle', hw: obj.width * 0.3, hh: obj.height * 0.36, value: 0, reason: t.reason });
+    this.entities.push({ obj, kind: 'obstacle', hw: obj.width * 0.3, hh: obj.height * 0.36, reason: t.reason });
   }
 
-  /** 점프 궤적 위에 아이템을 아치 모양으로 */
+  /** 점프 궤적 위에 간식을 아치 모양으로 */
   private addItemArc(x: number, count: number, star = false) {
     for (let i = 0; i < count; i++) {
       const off = (i - (count - 1) / 2) * 52;
@@ -340,34 +586,52 @@ export class RunnerScene extends Phaser.Scene {
     }
   }
 
-  private addItem(t: { emoji: string; value: number }, x: number, y: number) {
+  private addItem(t: ItemType, x: number, y: number, rain = false) {
     const obj = this.add.text(x, y, t.emoji, txt({ fontSize: '34px' })).setOrigin(0.5).setDepth(6);
-    this.tweens.add({ targets: obj, y: y - 6, duration: 400, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
-    this.entities.push({ obj, kind: 'item', hw: 20, hh: 20, value: t.value, reason: '' });
+    if (!rain) this.tweens.add({ targets: obj, y: y - 6, duration: 400, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
+    this.entities.push({ obj, kind: 'item', hw: 20, hh: 20, item: t, reason: '', rain });
   }
 
-  private popText(text: string, x: number, y: number) {
+  private popText(text: string, x: number, y: number, color = '#e8590c') {
     const t = this.add
-      .text(x, y, text, txt({ fontFamily: UI_FONT, fontSize: '24px', fontStyle: '900', color: '#e8590c', stroke: '#ffffff', strokeThickness: 4 }))
+      .text(x, y, text, txt({ fontFamily: UI_FONT, fontSize: '24px', fontStyle: '900', color, stroke: '#ffffff', strokeThickness: 4 }))
       .setOrigin(0.5)
       .setDepth(15);
     this.tweens.add({ targets: t, y: y - 50, alpha: 0, duration: 500, onComplete: () => t.destroy() });
   }
 
+  // ---------------- 넘어짐 / 이어달리기 ----------------
+
   private die(reason: string) {
     this.dead = true;
     this.tweens.killTweensOf(this.player);
     this.player.anims.stop();
-    this.player.setTexture('kid-hurt').setAngle(-8).setOrigin(0.5, 1).setScale(1 / TEX_SCALE);
+    this.player.setTexture('kid-hurt').setAngle(-8).setOrigin(0.5, 1).setScale(1 / TEX_SCALE).setAlpha(1);
     this.player.y = this.y + 4;
     this.tweens.add({ targets: this.player, y: this.player.y - 26, duration: 160, yoyo: true, ease: 'Quad.out' });
     this.popText('으앗!', PLAYER_X + 10, this.y - 100);
     this.cameras.main.shake(220, 0.012);
     navigator.vibrate?.(120);
     const score = this.score;
-    this.scoreText.setText(String(score));
+    this.scoreText.setText(score.toLocaleString('ko-KR'));
     this.time.delayedCall(700, () => {
-      this.game.events.emit('gameover', { score, reason } satisfies GameOverEvent);
+      this.game.events.emit('gameover', { score, reason, canRevive: !this.revived } satisfies GameOverEvent);
     });
+  }
+
+  /** 광고 보고 이어달리기: 화면 위 장애물을 치우고 잠깐 무적으로 다시 출발 (한 판에 1번) */
+  revive() {
+    if (!this.dead || this.revived) return;
+    this.revived = true;
+    for (const e of this.entities) if (e.kind === 'obstacle') e.obj.destroy();
+    this.entities = this.entities.filter((e) => e.kind !== 'obstacle');
+    this.nextSpawnAt = this.distance + 500;
+    this.tweens.killTweensOf(this.player);
+    this.player.setAngle(0).setOrigin(0.5, 1).setScale(1 / TEX_SCALE);
+    this.airborne = !this.airborne; // 다음 프레임에 run/jump 모습을 다시 맞추게
+    this.vy = 0;
+    this.graceLeft = REVIVE_GRACE_SEC;
+    this.dead = false;
+    this.popText('이어 달리기!', PLAYER_X + 60, this.y - 110);
   }
 }

@@ -2,7 +2,7 @@ rules_version = '2';
 
 // 학교별 주간 점수: seasons/{season}/schools/{학교코드} = { total, plays, updatedAt }
 // 앱이 익명 로그인 후 increment() 로 점수를 더한다.
-// 한 번에 더할 수 있는 점수는 최대 20000 (src/services/ranking.ts 의 MAX_POINTS_PER_SUBMIT 와 같아야 함).
+// 한 번에 더할 수 있는 점수는 최대 200000 (src/services/ranking.ts 의 MAX_POINTS_PER_SUBMIT 와 같아야 함).
 service cloud.firestore {
   match /databases/{database}/documents {
     match /seasons/{season}/schools/{code} {
@@ -15,7 +15,7 @@ service cloud.firestore {
         && request.resource.data.total is int
         && request.resource.data.plays is int
         && request.resource.data.updatedAt == request.time
-        && addedTotal() > 0 && addedTotal() <= 20000
+        && addedTotal() > 0 && addedTotal() <= 200000
         && addedPlays() >= 0 && addedPlays() <= 1;
 
       function prevTotal() {

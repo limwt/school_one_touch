@@ -81,6 +81,18 @@ html, body {
 .btn:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--navy); }
 .btn.primary { background: var(--orange); color: #fff; font-size: 22px; padding: 16px; }
 .btn.ad { background: #ffe27a; border-style: dashed; }
+.btn.ad.big { font-size: 20px; padding: 18px 14px; border-style: solid; animation: pulse 0.9s ease-in-out infinite; }
+@keyframes pulse { 50% { transform: scale(1.03); } }
+.btn .count {
+  display: inline-block;
+  min-width: 28px;
+  margin-left: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--navy);
+  color: #fff;
+  font-size: 16px;
+}
 .btn:disabled { opacity: 0.5; cursor: default; }
 .row { display: flex; gap: 10px; }
 .link {

@@ -16,7 +16,7 @@ export interface RankingService {
 }
 
 /** 한 번에 학교에 더할 수 있는 최대 점수. firestore.rules 의 값과 맞춰야 한다. */
-export const MAX_POINTS_PER_SUBMIT = 20000;
+export const MAX_POINTS_PER_SUBMIT = 200000;
 
 let service: Promise<RankingService> | null = null;
 

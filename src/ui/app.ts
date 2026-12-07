@@ -1,5 +1,5 @@
 import type Phaser from 'phaser';
-import type { GameOverEvent } from '../game/RunnerScene';
+import type { GameOverEvent, RunnerScene } from '../game/RunnerScene';
 import { showRewardedAd } from '../services/ads';
 import { getRanking, MAX_POINTS_PER_SUBMIT } from '../services/ranking';
 import { type School, loadSchools, schoolByCode, searchSchools, shortName } from '../services/schools';
@@ -7,7 +7,10 @@ import { seasonRemaining } from '../services/season';
 import { shareText } from '../services/share';
 import { getBest, getSavedSchool, saveSchool, submitBest } from '../services/storage';
 
-type ScreenId = 'home' | 'school' | 'result' | 'ranking';
+type ScreenId = 'home' | 'school' | 'revive' | 'result' | 'ranking';
+
+/** 이어달리기 버튼을 기다려주는 시간 (초) */
+const REVIVE_WAIT_SEC = 7;
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const fmt = (n: number) => n.toLocaleString('ko-KR');
@@ -44,7 +47,7 @@ export function startApp(game: Phaser.Game) {
   document.querySelectorAll('[data-back]').forEach((b) => b.addEventListener('click', back));
 
   function scene() {
-    return game.scene.getScene('run');
+    return game.scene.getScene('run') as RunnerScene;
   }
 
   function startRun() {
@@ -129,9 +132,58 @@ export function startApp(game: Phaser.Game) {
     }
   }
 
-  // ---------- 결과 ----------
-  game.events.on('gameover', (e: GameOverEvent) => onGameOver(e));
+  // ---------- 이어달리기 ----------
+  game.events.on('gameover', (e: GameOverEvent) => {
+    if (e.canRevive && e.score > 0) offerRevive(e);
+    else onGameOver(e);
+  });
 
+  let reviveTimer: ReturnType<typeof setInterval> | null = null;
+  let pendingOver: GameOverEvent | null = null;
+
+  function stopReviveTimer() {
+    if (reviveTimer) clearInterval(reviveTimer);
+    reviveTimer = null;
+  }
+
+  function offerRevive(e: GameOverEvent) {
+    pendingOver = e;
+    $('revive-score').textContent = fmt(e.score);
+    const btn = $<HTMLButtonElement>('revive-ad');
+    btn.disabled = false;
+    let left = REVIVE_WAIT_SEC;
+    $('revive-count').textContent = String(left);
+    history.length = 0;
+    show('revive', false);
+    stopReviveTimer();
+    reviveTimer = setInterval(() => {
+      left--;
+      $('revive-count').textContent = String(Math.max(left, 0));
+      if (left <= 0) skipRevive();
+    }, 1000);
+  }
+
+  function skipRevive() {
+    stopReviveTimer();
+    const e = pendingOver;
+    pendingOver = null;
+    if (e) onGameOver(e);
+  }
+
+  $('revive-skip').addEventListener('click', skipRevive);
+  $('revive-ad').addEventListener('click', async () => {
+    const btn = $<HTMLButtonElement>('revive-ad');
+    if (!pendingOver || btn.disabled) return;
+    btn.disabled = true;
+    stopReviveTimer();
+    const rewarded = await showRewardedAd();
+    if (!rewarded) return skipRevive();
+    pendingOver = null;
+    show(null, false);
+    scene().revive();
+  });
+
+  // ---------- 결과 ----------
   async function onGameOver(e: GameOverEvent) {
     last = e;
     lastRank = null;
