@@ -26,7 +26,7 @@ https://limwt.github.io/school_one_touch/
 
 ## 학교 목록 (나이스 API)
 
-`public/schools.json`에 전국 중·고등학교 5,751개가 들어 있다. 형식은 `[학교코드, 학교명, "시도 시군구 (구)"]`이다.
+`public/schools.json`에 전국 초·중·고등학교가 들어 있다. 형식은 `[학교코드, 학교명, "시도 시군구 (구)"]`이다.
 신설·폐교를 반영하려면 학기마다 한 번씩 다시 받는다.
 
 1. https://open.neis.go.kr 인증키를 `.env`의 `NEIS_KEY=`에 넣는다 (`.env`는 git에 올라가지 않는다)

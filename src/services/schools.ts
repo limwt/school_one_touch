@@ -21,9 +21,9 @@ export function schoolByCode(code: string): School | undefined {
   return byCode?.get(code);
 }
 
-/** "서울고등학교" → "서울고" 처럼 학생들이 실제로 부르는 줄임말 */
+/** "서울고등학교" → "서울고", "가락초등학교" → "가락초" 처럼 학생들이 실제로 부르는 줄임말 */
 export function shortName(name: string): string {
-  return name.replace(/고등학교$/, '고').replace(/중학교$/, '중');
+  return name.replace(/고등학교$/, '고').replace(/중학교$/, '중').replace(/초등학교$/, '초');
 }
 
 const norm = (s: string) => s.replace(/\s+/g, '').toLowerCase();

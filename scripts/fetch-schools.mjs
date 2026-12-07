@@ -1,4 +1,4 @@
-// 나이스 교육정보 개방포털에서 전국 중·고등학교 목록을 받아 public/schools.json 으로 저장한다.
+// 나이스 교육정보 개방포털에서 전국 초·중·고등학교 목록을 받아 public/schools.json 으로 저장한다.
 // 사용법:  .env 에 NEIS_KEY=발급받은키 를 적고  npm run schools
 //         (또는 환경변수 NEIS_KEY 로 넘겨도 된다)
 // 키 없이 실행하면 API가 샘플 몇 건만 돌려주므로 개발용 목록만 만들어진다.
@@ -10,7 +10,7 @@ const envFile = fileURLToPath(new URL('../.env', import.meta.url));
 if (!process.env.NEIS_KEY && existsSync(envFile)) process.loadEnvFile(envFile);
 
 const KEY = process.env.NEIS_KEY ?? '';
-const KINDS = ['중학교', '고등학교'];
+const KINDS = ['초등학교', '중학교', '고등학교'];
 const PAGE = 1000;
 
 const SIDO_SHORT = {
