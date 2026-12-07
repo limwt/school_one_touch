@@ -1,7 +1,13 @@
 // 나이스 교육정보 개방포털에서 전국 중·고등학교 목록을 받아 public/schools.json 으로 저장한다.
-// 사용법:  NEIS_KEY=발급받은키 npm run schools
+// 사용법:  .env 에 NEIS_KEY=발급받은키 를 적고  npm run schools
+//         (또는 환경변수 NEIS_KEY 로 넘겨도 된다)
 // 키 없이 실행하면 API가 샘플 몇 건만 돌려주므로 개발용 목록만 만들어진다.
+import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+
+const envFile = fileURLToPath(new URL('../.env', import.meta.url));
+if (!process.env.NEIS_KEY && existsSync(envFile)) process.loadEnvFile(envFile);
 
 const KEY = process.env.NEIS_KEY ?? '';
 const KINDS = ['중학교', '고등학교'];
@@ -30,10 +36,20 @@ async function fetchPage(kind, page) {
   return { total, rows: json.schoolInfo[1].row };
 }
 
+function shortSido(name = '') {
+  // 통합 행정구역 표기 "전남광주통합특별시(전남)" → 괄호 안의 옛 시도명 "전남"
+  const inParen = name.match(/\(([^)]+)\)$/);
+  if (inParen) return SIDO_SHORT[inParen[1]] ?? inParen[1];
+  return SIDO_SHORT[name] ?? name;
+}
+
 function region(row) {
-  const sido = SIDO_SHORT[row.LCTN_SC_NM] ?? row.LCTN_SC_NM ?? '';
-  const sigungu = (row.ORG_RDNMA ?? '').split(' ')[1] ?? '';
-  return [sido, sigungu].filter(Boolean).join(' ');
+  const sido = shortSido(row.LCTN_SC_NM);
+  // 도로명주소 "경기도 성남시 분당구 ..." → "성남시 분당구" (구가 있는 시는 구까지)
+  const parts = (row.ORG_RDNMA ?? '').split(' ');
+  const sigungu = parts[1] ?? '';
+  const gu = sigungu.endsWith('시') && parts[2]?.endsWith('구') ? parts[2] : '';
+  return [sido, sigungu, gu].filter(Boolean).join(' ');
 }
 
 const schools = new Map();
@@ -41,7 +57,8 @@ for (const kind of KINDS) {
   let page = 1;
   for (;;) {
     const { total, rows } = await fetchPage(kind, page);
-    for (const r of rows) schools.set(r.SD_SCHUL_CODE, [r.SD_SCHUL_CODE, r.SCHUL_NM, region(r)]);
+    // 코드가 비어 있는 시험용 데이터 등은 뺀다 (firestore.rules 의 코드 형식과 같게)
+    for (const r of rows.filter((r) => /^[A-Z0-9]{7,10}$/.test(r.SD_SCHUL_CODE?.trim() ?? ''))) schools.set(r.SD_SCHUL_CODE, [r.SD_SCHUL_CODE, r.SCHUL_NM, region(r)]);
     console.log(`${kind} ${page}페이지: ${rows.length}건 (전체 ${total})`);
     if (!KEY || rows.length < PAGE || page * PAGE >= total) break;
     page++;
