@@ -5,6 +5,7 @@ import { getRanking, MAX_POINTS_PER_SUBMIT } from '../services/ranking';
 import { type School, loadSchools, schoolByCode, searchSchools, shortName } from '../services/schools';
 import { seasonRemaining } from '../services/season';
 import { shareText } from '../services/share';
+import { canVibrate, getSettings, type Settings, setSetting, sfx } from '../services/sound';
 import { getBest, getSavedSchool, saveSchool, submitBest } from '../services/storage';
 
 type ScreenId = 'home' | 'school' | 'revive' | 'result' | 'ranking';
@@ -92,6 +93,31 @@ export function startApp(game: Phaser.Game) {
     openSchoolSelect();
   });
   $('home-ranking').addEventListener('click', openRanking);
+
+  // ---------- 소리/진동 설정 ----------
+  const toggles = document.querySelectorAll<HTMLButtonElement>('[data-setting]');
+  function renderToggles() {
+    const st = getSettings();
+    toggles.forEach((b) => {
+      const key = b.dataset.setting as keyof Settings;
+      b.setAttribute('aria-pressed', String(st[key]));
+      if (key === 'vibe' && !canVibrate) b.hidden = true; // 아이폰 사파리는 진동을 지원하지 않는다
+    });
+  }
+  toggles.forEach((b) =>
+    b.addEventListener('click', () => {
+      const key = b.dataset.setting as keyof Settings;
+      setSetting(key, !getSettings()[key]);
+      renderToggles();
+    }),
+  );
+  renderToggles();
+
+  // 화면 버튼 누를 때 톡 소리
+  document.addEventListener('click', (ev) => {
+    const t = (ev.target as HTMLElement).closest('button');
+    if (t && !t.dataset.setting && !t.disabled) sfx.click();
+  });
 
   // ---------- 학교 선택 ----------
   const search = $<HTMLInputElement>('school-search');
@@ -193,6 +219,7 @@ export function startApp(game: Phaser.Game) {
     const bestEl = $('result-best');
     bestEl.textContent = isBest && e.score > 0 ? '🎉 내 최고 기록 갱신!' : `내 최고 기록 ${fmt(getBest())}점`;
     bestEl.classList.toggle('new', isBest && e.score > 0);
+    if (isBest && e.score > 0) setTimeout(() => sfx.best(), 150);
     $('result-toast').textContent = '';
     $('result-contrib').textContent = '';
     $('result-rank').textContent = '';

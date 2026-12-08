@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { createKidTextures, TEX_SCALE } from './character';
+import { haptic, music, sfx } from '../services/sound';
 
 /** 게임 좌표계 크기. 실제 캐버스는 RENDER_SCALE 배로 그려서 폰에서 선명하게 보인다. */
 export const GAME_W = 450;
@@ -201,6 +202,9 @@ export class RunnerScene extends Phaser.Scene {
       .setDepth(21)
       .setVisible(play);
 
+    if (play) music.start();
+    else music.stop();
+
     if (play) {
       this.add
         .text(20, 30, this.schoolLabel, txt({ fontFamily: UI_FONT, fontSize: '20px', fontStyle: '700', color: '#1e2a4a' }))
@@ -255,9 +259,11 @@ export class RunnerScene extends Phaser.Scene {
     if (this.jumps === 0) {
       this.vy = -JUMP_V;
       this.jumps = 1;
+      sfx.jump();
     } else if (this.jumps === 1) {
       this.vy = -DOUBLE_JUMP_V;
       this.jumps = 2;
+      sfx.doubleJump();
       // 2단 점프: 한 바퀴 빙글
       this.player.setOrigin(0.5, 0.55);
       this.tweens.add({
@@ -379,6 +385,8 @@ export class RunnerScene extends Phaser.Scene {
     this.points += gained;
     this.popText(`+${gained}`, e.obj.x, e.obj.y);
     e.obj.destroy();
+    sfx.collect(this.combo, item === STAR);
+    if (!e.rain) haptic(8);
 
     // 피버 때 쏟아진 간식은 피버가 끝난 뒤에 먹어도 게이지를 채우지 않는다
     if (!this.fever && !e.rain) {
@@ -389,7 +397,10 @@ export class RunnerScene extends Phaser.Scene {
   }
 
   private breakCombo() {
-    if (this.combo >= 5) this.popText('콤보 끊김', PLAYER_X + 40, this.y - 110, '#6b6f7d');
+    if (this.combo >= 5) {
+      this.popText('콤보 끊김', PLAYER_X + 40, this.y - 110, '#6b6f7d');
+      sfx.comboBreak();
+    }
     this.combo = 0;
     this.refreshCombo();
   }
@@ -410,7 +421,9 @@ export class RunnerScene extends Phaser.Scene {
     this.feverLeft = FEVER_SEC;
     this.gauge = FEVER_MAX;
     this.cameras.main.flash(180, 255, 220, 120);
-    navigator.vibrate?.(40);
+    sfx.fever();
+    music.setFever(true);
+    haptic([40, 40, 80]);
 
     const banner = this.add
       .text(GAME_W / 2, 250, '🔥 매점 피버! 🔥', txt({
@@ -451,6 +464,7 @@ export class RunnerScene extends Phaser.Scene {
         this.gauge = 0;
         this.graceLeft = GRACE_SEC;
         this.feverTint.setAlpha(0);
+        music.setFever(false);
         this.gaugeLabel.setText('피버').setColor('#1e2a4a');
         this.player.setAlpha(1);
       }
@@ -487,6 +501,8 @@ export class RunnerScene extends Phaser.Scene {
     this.points += gained;
     this.popText(`쾅! +${gained}`, e.obj.x, e.obj.y - 60);
     this.cameras.main.shake(80, 0.006);
+    sfx.smash();
+    haptic(25);
     const obj = e.obj;
     obj.setOrigin(0.5, 0.5).setY(obj.y - obj.height / 2);
     this.tweens.add({
@@ -611,7 +627,9 @@ export class RunnerScene extends Phaser.Scene {
     this.tweens.add({ targets: this.player, y: this.player.y - 26, duration: 160, yoyo: true, ease: 'Quad.out' });
     this.popText('으앗!', PLAYER_X + 10, this.y - 100);
     this.cameras.main.shake(220, 0.012);
-    navigator.vibrate?.(120);
+    sfx.die();
+    music.stop();
+    haptic([90, 50, 140]);
     const score = this.score;
     this.scoreText.setText(score.toLocaleString('ko-KR'));
     this.time.delayedCall(700, () => {
@@ -633,5 +651,7 @@ export class RunnerScene extends Phaser.Scene {
     this.graceLeft = REVIVE_GRACE_SEC;
     this.dead = false;
     this.popText('이어 달리기!', PLAYER_X + 60, this.y - 110);
+    sfx.revive();
+    music.start();
   }
 }

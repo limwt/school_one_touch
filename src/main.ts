@@ -10,6 +10,8 @@ const game = new Phaser.Game({
   backgroundColor: '#f4ecd8',
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
   scene: [RunnerScene],
+  // 소리는 services/sound.ts 가 직접 낸다 (AudioContext 하나만 쓰도록 Phaser 오디오는 끈다)
+  audio: { noAudio: true },
 });
 
 startApp(game);

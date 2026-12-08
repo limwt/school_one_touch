@@ -118,6 +118,13 @@ html, body {
 .best b { color: var(--navy); font-size: 16px; }
 .mode { font-size: 12px; }
 
+.toggles { display: flex; justify-content: center; gap: 6px; margin-top: 4px; }
+.toggle {
+  appearance: none; border: 1.5px solid var(--line); background: #fff; color: var(--navy);
+  border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer;
+}
+.toggle[aria-pressed='false'] { color: var(--muted); background: #f1ede4; text-decoration: line-through; opacity: 0.7; }
+
 .topbar { display: flex; align-items: center; gap: 8px; }
 .topbar h2 { margin: 0; font-size: 22px; font-weight: 900; }
 .back {

@@ -60,6 +60,7 @@ src/
     season.ts              주간 시즌 계산 (KST)
     ads.ts                 보상형 광고 (현재 가짜)
     share.ts               자랑하기 (공유 시트/클립보드)
+    sound.ts               효과음·배경음악(Web Audio 합성)·진동·설정
   style.css
 public/schools.json        학교 목록 [코드, 이름, 지역]
 firestore.rules            Firestore 보안 규칙
@@ -70,7 +71,7 @@ scripts/fetch-schools.mjs  나이스 학교 목록 다운로드
 
 - [ ] 친구 테스트: Firebase Hosting(또는 GitHub Pages)에 올려서 링크로 배포
 - [ ] 난이도·재미 튜닝 (`RunnerScene.ts` 상단 상수)
-- [ ] 효과음/BGM
+- [x] 효과음/BGM/진동 (Web Audio 합성, 홈 화면에서 켜고 끄기)
 - [ ] Capacitor로 안드로이드 앱 빌드 + AdMob 보상형/전면 광고
 - [ ] 구글 플레이 콘솔 등록 (개발자 등록비 $25, 비공개 테스트 12명·14일 조건 확인)
 
