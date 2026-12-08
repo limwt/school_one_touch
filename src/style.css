@@ -117,6 +117,7 @@ html, body {
 .best, .mode { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
 .best b { color: var(--navy); font-size: 16px; }
 .mode { font-size: 12px; }
+.version { font-size: 11px; opacity: 0.6; margin: 0; }
 
 .toggles { display: flex; justify-content: center; gap: 6px; margin-top: 4px; }
 .toggle {

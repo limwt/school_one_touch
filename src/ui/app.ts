@@ -7,6 +7,7 @@ import { seasonRemaining } from '../services/season';
 import { shareText } from '../services/share';
 import { canVibrate, getSettings, type Settings, setSetting, sfx } from '../services/sound';
 import { getBest, getSavedSchool, saveSchool, submitBest } from '../services/storage';
+import { BUILD_ID, watchForUpdates } from '../services/update';
 
 type ScreenId = 'home' | 'school' | 'revive' | 'result' | 'ranking';
 
@@ -313,4 +314,7 @@ export function startApp(game: Phaser.Game) {
 
   show('home', false);
   refreshHome();
+  $('version').textContent = `버전 ${BUILD_ID}`;
+  // 게임 중이나 이어달리기 대기 중에는 새로고침하지 않는다
+  watchForUpdates(() => current !== null && current !== 'revive');
 }
